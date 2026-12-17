@@ -10,3 +10,6 @@ build/
 
 # Local MyGit metadata (never commit a nested .mygit repo)
 .mygit/
+
+# Private local notes/plans
+private/
