@@ -3,22 +3,29 @@
 #include "Repository.h"
 
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <limits>
 
 namespace mygit {
 
 namespace {
 
-bool isPlannedCommand(const std::string& name) {
-    static const char* const kPlanned[] = {
-        "add", "unstage", "status", "commit", "log", "show",
-        "restore", "branch", "checkout", "diff", "merge", "undo", "tree"
-    };
-    for (const char* cmd : kPlanned) {
-        if (name == cmd) {
-            return true;
-        }
+bool parsePositiveCommitId(const std::string& text, int& outId) {
+    if (text.empty() || text[0] == ' ' || text[0] == '\t') {
+        return false;
     }
-    return false;
+    errno = 0;
+    char* endPtr = nullptr;
+    const long parsed = std::strtol(text.c_str(), &endPtr, 10);
+    if (errno == ERANGE || endPtr == text.c_str() || *endPtr != '\0') {
+        return false;
+    }
+    if (parsed <= 0 || parsed > std::numeric_limits<int>::max()) {
+        return false;
+    }
+    outId = static_cast<int>(parsed);
+    return true;
 }
 
 }  // namespace
@@ -181,10 +188,270 @@ int CommandParser::executeCommand(Repository& repo,
         return 0;
     }
 
-    if (isPlannedCommand(cmd.name)) {
-        err << "Command '" << cmd.name
-            << "' is planned for an upcoming phase and is not implemented yet.\n";
+    if (cmd.name == "add") {
+        if (cmd.args.size() != 1) {
+            err << "Error: Usage: mygit add <path>\n";
+            return 1;
+        }
+        std::string message;
+        if (!repo.addFile(cmd.args[0], message)) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "unstage") {
+        if (cmd.args.size() != 1) {
+            err << "Error: Usage: mygit unstage <path>\n";
+            return 1;
+        }
+        std::string message;
+        if (!repo.unstageFile(cmd.args[0], message)) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "status") {
+        if (!cmd.args.empty()) {
+            err << "Error: 'status' does not accept arguments. Usage: mygit status\n";
+            return 1;
+        }
+        std::string report;
+        std::string error;
+        if (!repo.getStatus(report, error)) {
+            err << "Error: " << error << "\n";
+            return 1;
+        }
+        out << report;
+        return 0;
+    }
+
+    if (cmd.name == "commit") {
+        std::string message;
+        if (cmd.args.size() == 1) {
+            message = cmd.args[0];
+        } else if (cmd.args.size() == 2 && cmd.args[0] == "-m") {
+            message = cmd.args[1];
+        } else {
+            err << "Error: Usage: mygit commit \"<message>\" (or mygit commit -m \"<message>\")\n";
+            return 1;
+        }
+        int commitId = -1;
+        std::string resultMsg;
+        if (!repo.createCommit(message, commitId, resultMsg)) {
+            err << "Error: " << resultMsg << "\n";
+            return 1;
+        }
+        out << resultMsg << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "log") {
+        LogMode mode = LogMode::FIRST_PARENT;
+        if (cmd.args.size() == 1) {
+            if (cmd.args[0] == "--dfs") {
+                mode = LogMode::DFS;
+            } else if (cmd.args[0] == "--bfs") {
+                mode = LogMode::BFS;
+            } else if (cmd.args[0] == "--all") {
+                mode = LogMode::ALL;
+            } else {
+                err << "Error: Unknown log option '" << cmd.args[0]
+                    << "'. Usage: mygit log [--dfs|--bfs|--all]\n";
+                return 1;
+            }
+        } else if (!cmd.args.empty()) {
+            err << "Error: Usage: mygit log [--dfs|--bfs|--all]\n";
+            return 1;
+        }
+        std::string logOutput;
+        std::string error;
+        if (!repo.getLog(logOutput, error, mode)) {
+            err << "Error: " << error << "\n";
+            return 1;
+        }
+        out << logOutput;
+        return 0;
+    }
+
+    if (cmd.name == "show") {
+        if (cmd.args.size() != 1) {
+            err << "Error: Usage: mygit show <commit-id>\n";
+            return 1;
+        }
+        int commitId = -1;
+        if (!parsePositiveCommitId(cmd.args[0], commitId)) {
+            err << "Error: Invalid commit ID '" << cmd.args[0] << "'.\n";
+            return 1;
+        }
+        std::string details;
+        std::string error;
+        if (!repo.showCommit(commitId, details, error)) {
+            err << "Error: " << error << "\n";
+            return 1;
+        }
+        out << details;
+        return 0;
+    }
+
+    if (cmd.name == "restore") {
+        bool force = false;
+        std::string idArg;
+        if (cmd.args.size() == 1) {
+            idArg = cmd.args[0];
+        } else if (cmd.args.size() == 2 && cmd.args[1] == "--force") {
+            idArg = cmd.args[0];
+            force = true;
+        } else if (cmd.args.size() == 2 && cmd.args[0] == "--force") {
+            idArg = cmd.args[1];
+            force = true;
+        } else {
+            err << "Error: Usage: mygit restore <commit-id> [--force]\n";
+            return 1;
+        }
+
+        int commitId = -1;
+        if (!parsePositiveCommitId(idArg, commitId)) {
+            err << "Error: Invalid commit ID '" << idArg << "'.\n";
+            return 1;
+        }
+
+        std::string message;
+        if (!repo.restoreCommit(commitId, force, message)) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "undo") {
+        if (!cmd.args.empty()) {
+            err << "Error: 'undo' does not accept arguments. Usage: mygit undo\n";
+            return 1;
+        }
+        std::string message;
+        if (!repo.undoLastOperation(message)) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "tree") {
+        if (cmd.args.empty()) {
+            std::string rendered;
+            std::string error;
+            if (!repo.renderFileTree(rendered, error)) {
+                err << "Error: " << error << "\n";
+                return 1;
+            }
+            out << rendered;
+            return 0;
+        }
+        if (cmd.args.size() == 2 && cmd.args[0] == "--find") {
+            std::string result;
+            std::string error;
+            if (!repo.findInFileTree(cmd.args[1], result, error)) {
+                err << "Error: " << error << "\n";
+                return 1;
+            }
+            out << result;
+            return 0;
+        }
+        err << "Error: Usage: mygit tree [--find <name>]\n";
         return 1;
+    }
+
+    if (cmd.name == "branch") {
+        if (cmd.args.empty()) {
+            std::string listOut;
+            std::string error;
+            if (!repo.listBranches(listOut, error)) {
+                err << "Error: " << error << "\n";
+                return 1;
+            }
+            out << listOut;
+            return 0;
+        }
+        if (cmd.args.size() == 1) {
+            std::string message;
+            if (!repo.createBranch(cmd.args[0], message)) {
+                err << "Error: " << message << "\n";
+                return 1;
+            }
+            out << message << "\n";
+            return 0;
+        }
+        err << "Error: Usage: mygit branch [name]\n";
+        return 1;
+    }
+
+    if (cmd.name == "checkout") {
+        if (cmd.args.size() != 1) {
+            err << "Error: Usage: mygit checkout <branch>\n";
+            return 1;
+        }
+        std::string message;
+        if (!repo.checkoutBranch(cmd.args[0], message)) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
+    }
+
+    if (cmd.name == "diff") {
+        if (cmd.args.size() != 2) {
+            err << "Error: Usage: mygit diff <id1> <id2>\n";
+            return 1;
+        }
+        int id1 = -1;
+        int id2 = -1;
+        if (!parsePositiveCommitId(cmd.args[0], id1)) {
+            err << "Error: Invalid commit ID '" << cmd.args[0] << "'.\n";
+            return 1;
+        }
+        if (!parsePositiveCommitId(cmd.args[1], id2)) {
+            err << "Error: Invalid commit ID '" << cmd.args[1] << "'.\n";
+            return 1;
+        }
+        std::string diffOut;
+        std::string error;
+        if (!repo.diffCommits(id1, id2, diffOut, error)) {
+            err << "Error: " << error << "\n";
+            return 1;
+        }
+        out << diffOut;
+        return 0;
+    }
+
+    if (cmd.name == "merge") {
+        if (cmd.args.size() != 1) {
+            err << "Error: Usage: mygit merge <branch|--continue|--abort>\n";
+            return 1;
+        }
+        std::string message;
+        bool ok = false;
+        if (cmd.args[0] == "--continue") {
+            ok = repo.mergeContinue(message);
+        } else if (cmd.args[0] == "--abort") {
+            ok = repo.mergeAbort(message);
+        } else {
+            ok = repo.mergeBranch(cmd.args[0], message);
+        }
+        if (!ok) {
+            err << "Error: " << message << "\n";
+            return 1;
+        }
+        out << message << "\n";
+        return 0;
     }
 
     err << "Unknown command '" << cmd.name << "'. Run 'help' for usage.\n";
