@@ -1,0 +1,12 @@
+# Build outputs
+build/
+/mygit
+*.o
+*.out
+
+# Editor / temporary files
+*.tmp
+.DS_Store
+
+# Local MyGit metadata (never commit a nested .mygit repo)
+.mygit/
