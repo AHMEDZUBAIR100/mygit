@@ -186,13 +186,6 @@ void testCommandParserAndCliDispatch() {
               0);
     ASSERT_TRUE(out.str().find("init") != std::string::npos);
 
-    // Planned command fails cleanly with helpful message.
-    errStream.str("");
-    ASSERT_EQ(mygit::CommandParser::executeCommand(
-                  repo, mygit::CommandParser::parseTokens({"status"}), out, errStream, shouldExit),
-              1);
-    ASSERT_TRUE(errStream.str().find("upcoming phase") != std::string::npos);
-
     // Unknown command fails cleanly.
     errStream.str("");
     ASSERT_EQ(mygit::CommandParser::executeCommand(
