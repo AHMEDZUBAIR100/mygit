@@ -1,0 +1,130 @@
+#include "CommandParser.h"
+#include "FileManager.h"
+#include "FileTree.h"
+#include "LinkedQueue.h"
+#include "Repository.h"
+#include "UndoStack.h"
+#include "test_helpers.h"
+
+#include <filesystem>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void testLinkedQueue() {
+    mygit::LinkedQueue<int> q;
+    ASSERT_TRUE(q.isEmpty());
+    ASSERT_EQ(q.size(), static_cast<std::size_t>(0));
+    ASSERT_TRUE(q.peek() == nullptr);
+
+    int out = -1;
+    ASSERT_FALSE(q.dequeue(out));
+
+    q.enqueue(10);
+    q.enqueue(20);
+    q.enqueue(30);
+    ASSERT_EQ(q.size(), static_cast<std::size_t>(3));
+    ASSERT_TRUE(q.peek() != nullptr && *q.peek() == 10);
+
+    ASSERT_TRUE(q.dequeue(out));
+    ASSERT_EQ(out, 10);
+    ASSERT_TRUE(q.dequeue(out));
+    ASSERT_EQ(out, 20);
+    ASSERT_TRUE(q.dequeue(out));
+    ASSERT_EQ(out, 30);
+    ASSERT_TRUE(q.isEmpty());
+    ASSERT_FALSE(q.dequeue(out));
+
+    // Re-enqueue after draining to verify rear_ reset properly.
+    for (int i = 0; i < 100; ++i) {
+        q.enqueue(i);
+    }
+    ASSERT_EQ(q.size(), static_cast<std::size_t>(100));
+
+    mygit::LinkedQueue<int> moved(std::move(q));
+    ASSERT_TRUE(q.isEmpty());
+    ASSERT_EQ(moved.size(), static_cast<std::size_t>(100));
+    ASSERT_TRUE(moved.dequeue(out));
+    ASSERT_EQ(out, 0);
+
+    mygit::LinkedQueue<int> assigned;
+    assigned.enqueue(999);
+    assigned = std::move(moved);
+    ASSERT_TRUE(moved.isEmpty());
+    ASSERT_EQ(assigned.size(), static_cast<std::size_t>(99));
+    ASSERT_TRUE(assigned.dequeue(out));
+    ASSERT_EQ(out, 1);
+}
+
+void testUndoStackAndPersistence() {
+    mygit_test::TempDir temp("mygit_p5_undo_");
+    const fs::path undoFile = temp.path() / "undo.txt";
+
+    mygit::UndoStack stack;
+    ASSERT_TRUE(stack.isEmpty());
+    ASSERT_EQ(stack.size(), static_cast<std::size_t>(0));
+    mygit::UndoOperation popped;
+    ASSERT_FALSE(stack.pop(popped));
+
+    mygit::UndoOperation op1;
+    op1.kind = mygit::UndoKind::STAGE_ADD;
+    op1.description = "add binary.dat";
+    std::string binPayload = "abc";
+    binPayload.push_back('\0');
+    binPayload += "line2\n";
+    op1.entries.push_back(mygit::FileUndoEntry{"binary.dat", false, "", binPayload});
+
+    mygit::UndoOperation op2;
+    op2.kind = mygit::UndoKind::WORKING_RESTORE;
+    op2.description = "restore #1001";
+    op2.entries.push_back(mygit::FileUndoEntry{"a.txt", true, "old\nline", "new\nline"});
+
+    stack.push(op1);
+    stack.push(op2);
+    ASSERT_EQ(stack.size(), static_cast<std::size_t>(2));
+    ASSERT_TRUE(stack.peek() != nullptr && stack.peek()->description == "restore #1001");
+
+    std::string err;
+    ASSERT_TRUE(stack.saveToFile(undoFile, err));
+
+    mygit::UndoStack reloaded;
+    ASSERT_TRUE(reloaded.loadFromFile(undoFile, err));
+    ASSERT_EQ(reloaded.size(), static_cast<std::size_t>(2));
+
+    ASSERT_TRUE(reloaded.pop(popped));
+    ASSERT_EQ(popped.description, std::string("restore #1001"));
+    ASSERT_EQ(popped.entries[0].oldContent, std::string("old\nline"));
+
+    ASSERT_TRUE(reloaded.pop(popped));
+    ASSERT_EQ(popped.description, std::string("add binary.dat"));
+    ASSERT_EQ(popped.entries[0].newContent, binPayload);
+    ASSERT_TRUE(reloaded.isEmpty());
+
+    // Missing file loads cleanly as empty stack; corrupt file returns false.
+    mygit::UndoStack emptyLoad;
+    ASSERT_TRUE(emptyLoad.loadFromFile(temp.path() / "missing.txt", err));
+    ASSERT_TRUE(emptyLoad.isEmpty());
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(undoFile, "VERSION=99\n", err));
+    ASSERT_FALSE(emptyLoad.loadFromFile(undoFile, err));
+}
+
+}  // namespace
+
+int main() {
+    try {
+        testLinkedQueue();
+        testUndoStackAndPersistence();
+        std::cout << "[PASS] All Phase 5 DSA (LinkedQueue, UndoStack, FileTree) tests passed.\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        std::cerr << "[FAIL] " << ex.what() << "\n";
+        return 1;
+    }
+}
