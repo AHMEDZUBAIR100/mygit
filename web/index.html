@@ -148,6 +148,45 @@
 
         <div class="summary-strip" id="quick-summary"></div>
       </section>
+
+      <!-- PANEL 2: .mygit/ STORAGE INSPECTOR -->
+      <section
+        id="panel-storage"
+        role="tabpanel"
+        aria-labelledby="tab-storage"
+        class="panel"
+        hidden
+      >
+        <div class="storage-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>.mygit/ On-Disk Tree</h2>
+              <span id="storage-count-label" class="mono small">0 files</span>
+            </div>
+            <p class="explain-note">
+              Every piece of repository state in MyGit is stored as plain readable files
+              inside <code>.mygit/</code>. Click any file below to inspect its exact raw
+              contents and see which C++ class owns it.
+            </p>
+            <ul id="storage-file-list" class="file-list"></ul>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 id="inspector-title" class="mono">Select a .mygit/ file</h2>
+              <span id="inspector-size" class="mono small">—</span>
+            </div>
+            <div id="inspector-role" class="role-box">
+              Click any file on the left (such as <code>HEAD.txt</code>,
+              <code>branches/main.txt</code>, <code>commits/1001.txt</code>,
+              <code>staging_index.txt</code>, or <code>undo.txt</code>) to see what is
+              stored inside and how MyGit uses it.
+            </div>
+            <pre id="inspector-content" class="code-viewer mono"></pre>
+          </div>
+        </div>
+      </section>
+
     </main>
 
     <script src="/app.js"></script>
