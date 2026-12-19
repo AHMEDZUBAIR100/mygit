@@ -188,6 +188,68 @@ void testCommitGraphAlgorithms() {
     ASSERT_TRUE(cyclicGraph.hasCycle());
 }
 
+void testPhase6CliDispatch() {
+    mygit_test::TempDir temp("mygit_p6_cli_");
+    mygit::Repository repo(temp.path());
+    std::ostringstream out;
+    std::ostringstream err;
+    bool shouldExit = false;
+    std::string ioErr;
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"init"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "1\n", ioErr));
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "a.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit", "init"}), out, err, shouldExit),
+              0);
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"branch", "dev"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"checkout", "dev"}), out, err, shouldExit),
+              0);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"branch"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("* dev -> #1001") != std::string::npos);
+    ASSERT_TRUE(out.str().find("  main -> #1001") != std::string::npos);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log", "--bfs"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("[depth 0]") != std::string::npos);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log", "--dfs"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("Commit #1001") != std::string::npos);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log", "--all"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("Commit #1001") != std::string::npos);
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log", "--bogus"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"branch", "a", "b"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"checkout"}), out, err, shouldExit),
+              1);
+}
+
 }  // namespace
 
 int main() {
@@ -195,6 +257,7 @@ int main() {
         testBranchValidationAndEmptyRepo();
         testDivergingBranchesAndSafeCheckout();
         testCommitGraphAlgorithms();
+        testPhase6CliDispatch();
         std::cout << "[PASS] All Phase 6 branching and CommitGraph DAG tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
