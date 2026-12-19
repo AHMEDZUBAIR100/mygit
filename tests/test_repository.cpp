@@ -216,6 +216,107 @@ void testPhase3CliCommands() {
               1);
 }
 
+void testLogAndShow() {
+    mygit_test::TempDir temp("mygit_p4_log_");
+    mygit::Repository repo(temp.path());
+    std::string msg;
+    ASSERT_TRUE(repo.init(msg));
+    ASSERT_TRUE(repo.load(msg));
+
+    std::string logOutput;
+    ASSERT_TRUE(repo.getLog(logOutput, msg));
+    ASSERT_TRUE(logOutput.find("No commits yet") != std::string::npos);
+
+    int id1 = -1;
+    int id2 = -1;
+    int id3 = -1;
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "1\n", msg));
+    ASSERT_TRUE(repo.addFile("a.txt", msg));
+    ASSERT_TRUE(repo.createCommit("First commit", id1, msg));
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "2\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "src/b.txt", "b\n", msg));
+    ASSERT_TRUE(repo.addFile("a.txt", msg));
+    ASSERT_TRUE(repo.addFile("src/b.txt", msg));
+    ASSERT_TRUE(repo.createCommit("Second commit", id2, msg));
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "3\n", msg));
+    ASSERT_TRUE(repo.addFile("a.txt", msg));
+    ASSERT_TRUE(repo.createCommit("Third commit", id3, msg));
+
+    ASSERT_TRUE(repo.getLog(logOutput, msg));
+    const std::size_t pos3 = logOutput.find("Commit #1003 (HEAD -> main)");
+    const std::size_t pos2 = logOutput.find("Commit #1002");
+    const std::size_t pos1 = logOutput.find("Commit #1001");
+    ASSERT_TRUE(pos3 != std::string::npos);
+    ASSERT_TRUE(pos2 != std::string::npos);
+    ASSERT_TRUE(pos1 != std::string::npos);
+    ASSERT_TRUE(pos3 < pos2 && pos2 < pos1);
+
+    std::string details;
+    ASSERT_TRUE(repo.showCommit(1002, details, msg));
+    ASSERT_TRUE(details.find("Commit #1002") != std::string::npos);
+    ASSERT_TRUE(details.find("FirstParent:  1001") != std::string::npos);
+    ASSERT_TRUE(details.find("Second commit") != std::string::npos);
+    ASSERT_TRUE(details.find("a.txt") != std::string::npos);
+    ASSERT_TRUE(details.find("src/b.txt") != std::string::npos);
+
+    ASSERT_FALSE(repo.showCommit(9999, details, msg));
+}
+
+void testRestoreAndSafeguards() {
+    mygit_test::TempDir temp("mygit_p4_restore_");
+    mygit::Repository repo(temp.path());
+    std::string msg;
+    ASSERT_TRUE(repo.init(msg));
+    ASSERT_TRUE(repo.load(msg));
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "v1\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "b.txt", "b1\n", msg));
+    ASSERT_TRUE(repo.addFile("a.txt", msg));
+    ASSERT_TRUE(repo.addFile("b.txt", msg));
+    int id1 = -1;
+    ASSERT_TRUE(repo.createCommit("Commit v1", id1, msg));
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "v2\n", msg));
+    ASSERT_TRUE(repo.addFile("a.txt", msg));
+    int id2 = -1;
+    ASSERT_TRUE(repo.createCommit("Commit v2", id2, msg));
+
+    // Create an unrelated untracked file that must survive restore.
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "notes.txt", "keep me\n", msg));
+
+    // Clean restore of 1001 succeeds, restores v1, preserves notes.txt, and leaves main tip at 1002.
+    ASSERT_TRUE(repo.restoreCommit(1001, false, msg));
+    std::string content;
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "a.txt", content, msg));
+    ASSERT_EQ(content, std::string("v1\n"));
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "notes.txt", content, msg));
+    ASSERT_EQ(content, std::string("keep me\n"));
+    int mainTip = -1;
+    ASSERT_TRUE(mygit::BranchManager::getBranchTip(repo.getMyGitDir(), "main", mainTip, msg));
+    ASSERT_EQ(mainTip, 1002);
+
+    // Working tree is now modified relative to tip 1002; restore without --force must refuse.
+    ASSERT_FALSE(repo.restoreCommit(1002, false, msg));
+    ASSERT_TRUE(msg.find("--force") != std::string::npos);
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "a.txt", content, msg));
+    ASSERT_EQ(content, std::string("v1\n"));
+
+    // Restore with --force succeeds and brings back v2.
+    ASSERT_TRUE(repo.restoreCommit(1002, true, msg));
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "a.txt", content, msg));
+    ASSERT_EQ(content, std::string("v2\n"));
+
+    // Staged change blocks restore without --force.
+    ASSERT_TRUE(repo.addFile("notes.txt", msg));
+    ASSERT_FALSE(repo.restoreCommit(1001, false, msg));
+    ASSERT_TRUE(repo.unstageFile("notes.txt", msg));
+
+    // Missing commit fails cleanly.
+    ASSERT_FALSE(repo.restoreCommit(9999, true, msg));
+}
+
 }  // namespace
 
 int main() {
@@ -224,6 +325,8 @@ int main() {
         testSequentialCommitsAndReloadPersistence();
         testStatusStatesAndPathRejections();
         testPhase3CliCommands();
+        testLogAndShow();
+        testRestoreAndSafeguards();
         std::cout << "[PASS] All Phase 3 & Phase 4 repository tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
