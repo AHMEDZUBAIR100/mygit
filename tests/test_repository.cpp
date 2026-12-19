@@ -125,12 +125,105 @@ void testSequentialCommitsAndReloadPersistence() {
     }
 }
 
+void testStatusStatesAndPathRejections() {
+    mygit_test::TempDir temp("mygit_p3_status_");
+    mygit_test::TempDir outside("mygit_p3_outside_");
+    mygit::Repository repo(temp.path());
+    std::string msg;
+    ASSERT_TRUE(repo.init(msg));
+    ASSERT_TRUE(repo.load(msg));
+
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(outside.path() / "outside.txt", "no\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "tracked.txt", "one\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "to_delete.txt", "bye\n", msg));
+    ASSERT_TRUE(mygit::FileManager::createDirectory(temp.path() / "subdir", msg));
+
+    // Path safety and invalid add targets.
+    ASSERT_FALSE(repo.addFile("../outside.txt", msg));
+    ASSERT_FALSE(repo.addFile((outside.path() / "outside.txt").string(), msg));
+    ASSERT_FALSE(repo.addFile(".mygit/HEAD.txt", msg));
+    ASSERT_FALSE(repo.addFile("does_not_exist.txt", msg));
+    ASSERT_FALSE(repo.addFile("subdir", msg));
+
+    ASSERT_TRUE(repo.addFile("tracked.txt", msg));
+    ASSERT_TRUE(repo.addFile("to_delete.txt", msg));
+    int id = -1;
+    ASSERT_TRUE(repo.createCommit("Base commit", id, msg));
+
+    // Modify tracked.txt, delete to_delete.txt, create staged.txt and untracked.txt.
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "tracked.txt", "two\n", msg));
+    fs::remove(temp.path() / "to_delete.txt");
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "staged.txt", "s\n", msg));
+    ASSERT_TRUE(repo.addFile("staged.txt", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "untracked.txt", "u\n", msg));
+
+    std::string report;
+    ASSERT_TRUE(repo.getStatus(report, msg));
+    ASSERT_TRUE(report.find("new file: staged.txt") != std::string::npos);
+    ASSERT_TRUE(report.find("modified: tracked.txt") != std::string::npos);
+    ASSERT_TRUE(report.find("deleted:  to_delete.txt") != std::string::npos);
+    ASSERT_TRUE(report.find("untracked.txt") != std::string::npos);
+    ASSERT_TRUE(report.find(".mygit") == std::string::npos);
+}
+
+void testPhase3CliCommands() {
+    mygit_test::TempDir temp("mygit_p3_cli_");
+    mygit::Repository repo(temp.path());
+    std::ostringstream out;
+    std::ostringstream err;
+    bool shouldExit = false;
+    std::string ioErr;
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"init"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "app.cpp", "int main(){}\n", ioErr));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "notes.txt", "hi\n", ioErr));
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "app.cpp"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "notes.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"unstage", "notes.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"status"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit", "First CLI commit"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "notes.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit", "-m", "Second CLI commit"}),
+                  out, err, shouldExit),
+              0);
+    ASSERT_EQ(repo.getCommitList().size(), static_cast<std::size_t>(2));
+
+    // Invalid arg counts fail cleanly.
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"status", "extra"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit"}), out, err, shouldExit),
+              1);
+}
+
 }  // namespace
 
 int main() {
     try {
         testStagingAddTimeSnapshotAndUnstage();
         testSequentialCommitsAndReloadPersistence();
+        testStatusStatesAndPathRejections();
+        testPhase3CliCommands();
         std::cout << "[PASS] All Phase 3 & Phase 4 repository tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
