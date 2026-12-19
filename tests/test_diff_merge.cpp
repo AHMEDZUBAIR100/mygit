@@ -90,11 +90,94 @@ void testLcsLineDiffAndSnapshotDiff() {
     ASSERT_TRUE(diffOut.find("No differences") != std::string::npos);
 }
 
+void testFastForwardAndCleanThreeWayMerge() {
+    mygit_test::TempDir temp("mygit_p7_clean_merge_");
+    mygit::Repository repo(temp.path());
+    std::string msg;
+    ASSERT_TRUE(repo.init(msg));
+    ASSERT_TRUE(repo.load(msg));
+
+    // Base commit 1001.
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "shared.txt", "base\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "main.txt", "m0\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "feat.txt", "f0\n", msg));
+    ASSERT_TRUE(repo.addFile("shared.txt", msg));
+    ASSERT_TRUE(repo.addFile("main.txt", msg));
+    ASSERT_TRUE(repo.addFile("feat.txt", msg));
+    int id1 = -1;
+    ASSERT_TRUE(repo.createCommit("Base", id1, msg));
+
+    // Fast-forward test: branch ff advances ahead of main.
+    ASSERT_TRUE(repo.createBranch("ff", msg));
+    ASSERT_TRUE(repo.checkoutBranch("ff", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "ff_only.txt", "ff\n", msg));
+    ASSERT_TRUE(repo.addFile("ff_only.txt", msg));
+    int id2 = -1;
+    ASSERT_TRUE(repo.createCommit("FF commit", id2, msg));
+
+    ASSERT_TRUE(repo.checkoutBranch("main", msg));
+    ASSERT_TRUE(repo.mergeBranch("ff", msg));
+    ASSERT_TRUE(msg.find("Fast-forward") != std::string::npos);
+    ASSERT_TRUE(fs::exists(temp.path() / "ff_only.txt"));
+    int mainTip = -1;
+    ASSERT_TRUE(mygit::BranchManager::getBranchTip(repo.getMyGitDir(), "main", mainTip, msg));
+    ASSERT_EQ(mainTip, 1002);
+
+    // Already up-to-date.
+    ASSERT_TRUE(repo.mergeBranch("ff", msg));
+    ASSERT_TRUE(msg.find("Already up to date") != std::string::npos);
+
+    // Diverged clean + same-change 3-way merge:
+    // main edits main.txt & shared.txt ("same\n"), feature edits feat.txt & shared.txt ("same\n").
+    ASSERT_TRUE(repo.createBranch("feature", msg));
+    ASSERT_TRUE(repo.checkoutBranch("feature", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "feat.txt", "f1\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "shared.txt", "same\n", msg));
+    ASSERT_TRUE(repo.addFile("feat.txt", msg));
+    ASSERT_TRUE(repo.addFile("shared.txt", msg));
+    int id3 = -1;
+    ASSERT_TRUE(repo.createCommit("Feature edit", id3, msg));
+
+    ASSERT_TRUE(repo.checkoutBranch("main", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "main.txt", "m1\n", msg));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "shared.txt", "same\n", msg));
+    ASSERT_TRUE(repo.addFile("main.txt", msg));
+    ASSERT_TRUE(repo.addFile("shared.txt", msg));
+    int id4 = -1;
+    ASSERT_TRUE(repo.createCommit("Main edit", id4, msg));
+
+    ASSERT_TRUE(repo.mergeBranch("feature", msg));
+    ASSERT_TRUE(msg.find("merge commit #1005") != std::string::npos);
+    ASSERT_FALSE(mygit::MergeEngine::hasMergeInProgress(repo.getMyGitDir()));
+
+    const mygit::Commit* mergeCommit = repo.getCommitList().findById(1005);
+    ASSERT_TRUE(mergeCommit != nullptr);
+    ASSERT_EQ(mergeCommit->firstParentId, 1004);
+    ASSERT_EQ(mergeCommit->secondParentId, 1003);
+
+    std::string mainContent;
+    std::string featContent;
+    std::string sharedContent;
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "main.txt", mainContent, msg));
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "feat.txt", featContent, msg));
+    ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "shared.txt", sharedContent, msg));
+    ASSERT_EQ(mainContent, std::string("m1\n"));
+    ASSERT_EQ(featContent, std::string("f1\n"));
+    ASSERT_EQ(sharedContent, std::string("same\n"));
+
+    // Verify DAG traversal sees both parents.
+    const mygit::CommitGraph graph(repo.getCommitList());
+    ASSERT_TRUE(graph.isAncestor(1003, 1005));
+    ASSERT_TRUE(graph.isAncestor(1004, 1005));
+    ASSERT_FALSE(graph.hasCycle());
+}
+
 }  // namespace
 
 int main() {
     try {
         testLcsLineDiffAndSnapshotDiff();
+        testFastForwardAndCleanThreeWayMerge();
         std::cout << "[PASS] All Phase 7 LCS diff and 3-way merge tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
