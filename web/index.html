@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MyGit — Local Inspector &amp; Interactive Console</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">MYGIT</span>
+        <span class="brand-sub">C++17 VERSION CONTROL // ON-DISK INSPECTOR</span>
+      </div>
+      <form id="repo-form" class="repo-bar">
+        <label for="repo-input" class="sr-only">Repository directory</label>
+        <input
+          id="repo-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="/home/ahmed-zubair/demo"
+        />
+        <button type="submit" class="btn">Load</button>
+        <button type="button" id="refresh-btn" class="btn btn-ghost">Refresh</button>
+      </form>
+      <div id="status-badges" class="badges">
+        <span class="badge">HEAD: —</span>
+        <span class="badge">COMMITS: 0</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="MyGit views">
+      <button
+        type="button"
+        role="tab"
+        id="tab-console"
+        aria-selected="true"
+        aria-controls="panel-console"
+        class="tab is-active"
+      >
+        01. Interactive CLI &amp; Workspace
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-storage"
+        aria-selected="false"
+        aria-controls="panel-storage"
+        class="tab"
+      >
+        02. What Is Stored (.mygit/)
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-explain"
+        aria-selected="false"
+        aria-controls="panel-explain"
+        class="tab"
+      >
+        03. Commit DAG &amp; Project Guide
+      </button>
+    </nav>
+
+    <main class="main">
+      <!-- PANEL 1: INTERACTIVE CLI & WORKSPACE -->
+      <section
+        id="panel-console"
+        role="tabpanel"
+        aria-labelledby="tab-console"
+        class="panel is-active"
+      >
+        <div class="split-grid">
+          <div class="card">
+            <div class="card-head">
+              <h2>Interactive CLI Runner</h2>
+              <span id="cli-branch-label" class="mono small">branch: —</span>
+            </div>
+
+            <div class="preset-bar" aria-label="Quick commands">
+              <button type="button" class="chip" data-cmd="status">status</button>
+              <button type="button" class="chip" data-cmd="log --bfs">log --bfs</button>
+              <button type="button" class="chip" data-cmd="log --all">log --all</button>
+              <button type="button" class="chip" data-cmd="branch">branch</button>
+              <button type="button" class="chip" data-cmd="tree">tree</button>
+              <button type="button" class="chip" data-cmd="undo">undo</button>
+              <button type="button" class="chip" data-cmd="help">help</button>
+            </div>
+
+            <form id="cmd-form" class="cmd-form">
+              <span class="prompt mono">mygit&gt;</span>
+              <label for="cmd-input" class="sr-only">MyGit command</label>
+              <input
+                id="cmd-input"
+                type="text"
+                class="mono"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder='e.g. add main.cpp  |  commit "message"  |  diff 1001 1002'
+              />
+              <button type="submit" class="btn">Run</button>
+              <button type="button" id="clear-log-btn" class="btn btn-ghost">Clear</button>
+            </form>
+
+            <div id="terminal-output" class="terminal mono" aria-live="polite">
+              <div class="term-muted">Ready. Type a command above or click a preset.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Working Tree &amp; File Editor</h2>
+              <span id="work-count-label" class="mono small">0 files</span>
+            </div>
+            <div class="work-split">
+              <div class="file-list-wrap">
+                <div class="subhead">Working Files</div>
+                <ul id="working-file-list" class="file-list"></ul>
+              </div>
+              <form id="file-editor-form" class="editor-wrap">
+                <div class="editor-bar">
+                  <label for="edit-path" class="sr-only">File path</label>
+                  <input
+                    id="edit-path"
+                    type="text"
+                    class="mono"
+                    placeholder="filename.txt"
+                    spellcheck="false"
+                  />
+                  <button type="submit" class="btn">Save File</button>
+                  <button type="button" id="stage-current-btn" class="btn btn-ghost">
+                    mygit add
+                  </button>
+                </div>
+                <label for="edit-content" class="sr-only">File contents</label>
+                <textarea
+                  id="edit-content"
+                  class="mono editor-area"
+                  spellcheck="false"
+                  placeholder="Select a file on the left or type a new filename above to create/edit..."
+                ></textarea>
+                <div id="editor-status" class="mono small muted"></div>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="summary-strip" id="quick-summary"></div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
