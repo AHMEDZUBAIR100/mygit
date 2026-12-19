@@ -88,3 +88,82 @@ ctest --test-dir build --output-on-failure
 
 ---
 
+## On-Disk Persistence Layout (`.mygit/`)
+
+```text
+<ProjectRoot>/
+├── .mygit/
+│   ├── config.txt              # VERSION=1 and durable NEXT_ID counter
+│   ├── HEAD.txt                # Active branch name (e.g. main)
+│   ├── staging_index.txt       # Escaped sorted list of staged paths
+│   ├── undo.txt                # Binary-safe persisted UndoStack records
+│   ├── MERGE_HEAD.txt          # Transient state during unresolved merge conflicts
+│   ├── commits/
+│   │   ├── 1001.txt            # Escaped KEY=VALUE commit metadata & file manifest
+│   │   └── ...
+│   ├── snapshots/
+│   │   ├── 1001/               # Full copy of tracked files at commit 1001
+│   │   └── ...
+│   ├── branches/
+│   │   ├── main.txt            # Single commit ID (or -1 before first commit)
+│   │   └── ...
+│   └── staging/                # Add-time byte-for-byte copies of staged files
+└── ...
+```
+
+---
+
+## Data Structures & Algorithms Summary
+
+| Component | File(s) | Role in MyGit |
+| :--- | :--- | :--- |
+| **Custom Singly Linked List** (`CommitList`) | [Commit.h](file:///home/ahmed-zubair/mygit/include/Commit.h), [CommitList.h](file:///home/ahmed-zubair/mygit/include/CommitList.h), [CommitList.cpp](file:///home/ahmed-zubair/mygit/src/CommitList.cpp) | Primary in-memory commit store (`head_`, `tail_`, `count_`); $O(1)$ append, $O(C)$ search/traversal. |
+| **Custom Linked Stack** (`UndoStack`) | [UndoStack.h](file:///home/ahmed-zubair/mygit/include/UndoStack.h), [UndoStack.cpp](file:///home/ahmed-zubair/mygit/src/UndoStack.cpp) | Reverses local `add`, `unstage`, and `restore` operations in $O(1)$ LIFO order with binary-safe persistence. |
+| **Custom Linked Queue** (`LinkedQueue<T>`) | [LinkedQueue.h](file:///home/ahmed-zubair/mygit/include/LinkedQueue.h) | FIFO processing of staged files in `createCommit()` and BFS queue in `CommitGraph`. |
+| **N-ary Directory Tree** (`FileTree`) | [FileTree.h](file:///home/ahmed-zubair/mygit/include/FileTree.h), [FileTree.cpp](file:///home/ahmed-zubair/mygit/src/FileTree.cpp) | Represents working-directory hierarchy; recursive DFS printing & path search while skipping `.mygit` and symlinks. |
+| **Logical Commit DAG** (`CommitGraph`) | [CommitGraph.h](file:///home/ahmed-zubair/mygit/include/CommitGraph.h), [CommitGraph.cpp](file:///home/ahmed-zubair/mygit/src/CommitGraph.cpp) | Resolves `firstParentId` / `secondParentId` via `CommitList::findById()` for DFS, BFS, dual-BFS LCA, and cycle checks. |
+| **LCS Dynamic Programming** (`DiffEngine`) | [DiffEngine.h](file:///home/ahmed-zubair/mygit/include/DiffEngine.h), [DiffEngine.cpp](file:///home/ahmed-zubair/mygit/src/DiffEngine.cpp) | Computes $O(m \cdot n)$ Longest Common Subsequence line diffs across commit snapshots. |
+| **Three-Way Merge** (`MergeEngine`) | [MergeEngine.h](file:///home/ahmed-zubair/mygit/include/MergeEngine.h), [MergeEngine.cpp](file:///home/ahmed-zubair/mygit/src/MergeEngine.cpp) | Compares Base / Ours / Theirs to auto-merge compatible changes, emit conflict markers, and finalize 2-parent merge commits. |
+
+For detailed invariants, Mermaid architecture diagrams, Big-O complexity analysis, test checklist, and viva Q&A, see [docs/architecture.md](file:///home/ahmed-zubair/mygit/docs/architecture.md).
+
+---
+
+## Sample End-to-End Workflow
+
+```bash
+mkdir demo && cd demo
+/path/to/mygit init
+
+echo "int main() { return 0; }" > main.cpp
+echo "# Demo" > README.md
+/path/to/mygit add main.cpp
+/path/to/mygit add README.md
+/path/to/mygit status
+/path/to/mygit commit "Initial project"
+
+/path/to/mygit branch feature
+/path/to/mygit checkout feature
+echo "int main() { return 1; }" > main.cpp
+/path/to/mygit add main.cpp
+/path/to/mygit commit "Return 1 on feature"
+
+/path/to/mygit checkout main
+echo "# Updated README" > README.md
+/path/to/mygit add README.md
+/path/to/mygit commit "Update README on main"
+
+/path/to/mygit diff 1001 1002
+/path/to/mygit merge feature
+/path/to/mygit log --bfs
+```
+
+---
+
+## Known Scope & Limitations
+
+- Local single-machine repositories only (no remote networking, SSH/HTTP transport, or Git packfile compatibility).
+- Stores complete file snapshots per commit for simplicity and reliability rather than delta-compressed blobs.
+- Text line diffs and conflict markers operate on text files; binary files are reported as differing without line-level merge.
+- No detached `HEAD` state (`HEAD.txt` always names an active branch).
+- Symbolic links inside the working tree are intentionally ignored/rejected to prevent directory traversal cycles.
