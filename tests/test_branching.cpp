@@ -142,12 +142,59 @@ void testDivergingBranchesAndSafeCheckout() {
     }
 }
 
+void testCommitGraphAlgorithms() {
+    // Diamond DAG:
+    // 1001 <- 1002 <- 1004 (merge: p1=1002, p2=1003) <- 1005
+    //   ^---- 1003 <----/
+    mygit::CommitList list;
+    list.append(makeCommitNode(1001, -1));
+    list.append(makeCommitNode(1002, 1001));
+    list.append(makeCommitNode(1003, 1001));
+    list.append(makeCommitNode(1004, 1002, 1003));
+    list.append(makeCommitNode(1005, 1004));
+
+    mygit::CommitGraph graph(list);
+    ASSERT_FALSE(graph.hasCycle());
+
+    const std::vector<int> dfs = graph.dfsAncestors(1005);
+    ASSERT_EQ(dfs.size(), static_cast<std::size_t>(5));
+    ASSERT_EQ(dfs[0], 1005);
+
+    const std::vector<std::pair<int, int>> bfs = graph.bfsLevels(1005);
+    ASSERT_EQ(bfs.size(), static_cast<std::size_t>(5));
+    ASSERT_EQ(bfs[0].first, 1005);
+    ASSERT_EQ(bfs[0].second, 0);
+    ASSERT_EQ(bfs[1].first, 1004);
+    ASSERT_EQ(bfs[1].second, 1);
+    ASSERT_EQ(bfs[4].first, 1001);
+    ASSERT_EQ(bfs[4].second, 3);
+
+    ASSERT_EQ(graph.findCommonAncestor(1002, 1003), 1001);
+    ASSERT_EQ(graph.findCommonAncestor(1004, 1003), 1003);
+    ASSERT_EQ(graph.findCommonAncestor(1005, 1002), 1002);
+    ASSERT_TRUE(graph.isAncestor(1001, 1005));
+    ASSERT_TRUE(graph.isAncestor(1003, 1005));
+    ASSERT_FALSE(graph.isAncestor(1005, 1001));
+
+    // Disconnected component has no common ancestor.
+    list.append(makeCommitNode(2001, -1));
+    ASSERT_EQ(graph.findCommonAncestor(1005, 2001), -1);
+
+    // Synthetic cycle detection test.
+    mygit::CommitList cyclic;
+    cyclic.append(makeCommitNode(1, 2));
+    cyclic.append(makeCommitNode(2, 1));
+    mygit::CommitGraph cyclicGraph(cyclic);
+    ASSERT_TRUE(cyclicGraph.hasCycle());
+}
+
 }  // namespace
 
 int main() {
     try {
         testBranchValidationAndEmptyRepo();
         testDivergingBranchesAndSafeCheckout();
+        testCommitGraphAlgorithms();
         std::cout << "[PASS] All Phase 6 branching and CommitGraph DAG tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
