@@ -184,4 +184,248 @@
     }
   }
 
+  function renderStorageTree(data) {
+    els.storageFileList.innerHTML = "";
+    const files = data.storageTree || [];
+    els.storageCountLabel.textContent = `${files.length} stored files`;
+
+    if (!data.initialized) {
+      const li = document.createElement("li");
+      li.className = "file-item muted";
+      li.textContent = ".mygit/ not initialized yet";
+      els.storageFileList.appendChild(li);
+      return;
+    }
+
+    for (const f of files) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        "file-item" + (state.selectedStoragePath === f.path ? " is-selected" : "");
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = f.path;
+      const sizeSpan = document.createElement("span");
+      sizeSpan.className = "small";
+      sizeSpan.textContent = `${f.size}B`;
+      btn.append(nameSpan, sizeSpan);
+      btn.addEventListener("click", () => openStorageFile(f.path));
+      li.appendChild(btn);
+      els.storageFileList.appendChild(li);
+    }
+  }
+
+  function renderDag(data) {
+    els.dagView.innerHTML = "";
+    const commits = [...(data.commits || [])].reverse();
+    if (commits.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "muted mono";
+      empty.textContent = "No commits yet. Initialize and commit files to inspect the DAG.";
+      els.dagView.appendChild(empty);
+      return;
+    }
+
+    const headBranch = data.head;
+    const headId = data.branches[headBranch];
+
+    for (const c of commits) {
+      const node = document.createElement("div");
+      const isHead = c.id === headId;
+      node.className = "dag-node" + (isHead ? " is-head" : "");
+
+      const idEl = document.createElement("div");
+      idEl.className = "dag-id";
+      idEl.textContent = `#${c.id}`;
+
+      const infoEl = document.createElement("div");
+      const msgEl = document.createElement("div");
+      msgEl.className = "dag-msg";
+      msgEl.textContent = c.message;
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "dag-meta";
+      const p1 = c.parent1 === "-1" ? "none" : `#${c.parent1}`;
+      const p2 = c.parent2 === "-1" ? "" : `, #${c.parent2} (merge)`;
+      metaEl.textContent = `parents: ${p1}${p2}  |  time: ${c.timestamp}  |  files: ${c.files.join(", ") || "none"}`;
+      infoEl.append(msgEl, metaEl);
+
+      const tagsEl = document.createElement("div");
+      tagsEl.className = "dag-tags";
+      for (const [bName, bTip] of Object.entries(data.branches || {})) {
+        if (bTip === c.id) {
+          const tag = document.createElement("span");
+          tag.className = "tag" + (bName === headBranch ? " tag-solid" : "");
+          tag.textContent = bName === headBranch ? `HEAD -> ${bName}` : bName;
+          tagsEl.appendChild(tag);
+        }
+      }
+
+      node.append(idEl, infoEl, tagsEl);
+      els.dagView.appendChild(node);
+    }
+  }
+
+  async function loadState(repoOverride) {
+    const query = repoOverride ? `?repo=${encodeURIComponent(repoOverride)}` : "";
+    const res = await fetch(`/api/state${query}`);
+    const data = await res.json();
+    state.repo = data.repoPath;
+    state.data = data;
+    els.repoInput.value = data.repoPath;
+
+    renderHeaderAndSummary(data);
+    renderWorkingFiles(data);
+    renderStorageTree(data);
+    renderDag(data);
+
+    if (
+      state.selectedStoragePath &&
+      data.storageTree.some((f) => f.path === state.selectedStoragePath)
+    ) {
+      await openStorageFile(state.selectedStoragePath, true);
+    } else if (data.initialized && data.storageTree.length > 0 && !state.selectedStoragePath) {
+      await openStorageFile("HEAD.txt", true);
+    }
+  }
+
+  async function openWorkingFile(relPath) {
+    state.selectedWorkPath = relPath;
+    renderWorkingFiles(state.data);
+    const res = await fetch(
+      `/api/file?repo=${encodeURIComponent(state.repo)}&scope=work&path=${encodeURIComponent(relPath)}`
+    );
+    const file = await res.json();
+    els.editPath.value = relPath;
+    els.editContent.value = file.content || "";
+    els.editorStatus.textContent = `Loaded ${relPath} (${file.size || 0} bytes)`;
+  }
+
+  async function openStorageFile(relPath, skipListRerender = false) {
+    state.selectedStoragePath = relPath;
+    if (!skipListRerender && state.data) {
+      renderStorageTree(state.data);
+    }
+    const res = await fetch(
+      `/api/file?repo=${encodeURIComponent(state.repo)}&scope=mygit&path=${encodeURIComponent(relPath)}`
+    );
+    const file = await res.json();
+    els.inspectorTitle.textContent = `.mygit/${relPath}`;
+    els.inspectorSize.textContent = `${file.size || 0} bytes`;
+    els.inspectorRole.textContent = explainStoragePath(relPath);
+    els.inspectorContent.textContent = file.exists ? file.content : "(file not found)";
+  }
+
+  async function runCommand(cmdText) {
+    const res = await fetch("/api/exec", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo: state.repo, command: cmdText }),
+    });
+    const out = await res.json();
+    if (out.error) {
+      appendTerminal(cmdText, "", out.error, 1);
+      return;
+    }
+    appendTerminal(out.command, out.stdout, out.stderr, out.exitCode);
+    if (out.state) {
+      state.data = out.state;
+      renderHeaderAndSummary(out.state);
+      renderWorkingFiles(out.state);
+      renderStorageTree(out.state);
+      renderDag(out.state);
+    }
+  }
+
+  function activateTab(tabEl) {
+    const targetId = tabEl.getAttribute("aria-controls");
+    for (const t of els.tabs) {
+      const active = t === tabEl;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", String(active));
+    }
+    for (const p of els.panels) {
+      const active = p.id === targetId;
+      p.hidden = !active;
+      p.classList.toggle("is-active", active);
+    }
+  }
+
+  els.tabs.forEach((tab, idx) => {
+    tab.addEventListener("click", () => activateTab(tab));
+    tab.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const next =
+          e.key === "ArrowRight"
+            ? (idx + 1) % els.tabs.length
+            : (idx - 1 + els.tabs.length) % els.tabs.length;
+        els.tabs[next].focus();
+        activateTab(els.tabs[next]);
+      }
+    });
+  });
+
+  els.repoForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    state.selectedStoragePath = null;
+    state.selectedWorkPath = null;
+    loadState(els.repoInput.value.trim());
+  });
+
+  els.refreshBtn.addEventListener("click", () => loadState(state.repo));
+
+  els.cmdForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const cmd = els.cmdInput.value.trim();
+    if (!cmd) return;
+    els.cmdInput.value = "";
+    runCommand(cmd);
+  });
+
+  document.querySelectorAll(".chip[data-cmd]").forEach((chip) => {
+    chip.addEventListener("click", () => runCommand(chip.dataset.cmd));
+  });
+
+  els.clearLogBtn.addEventListener("click", () => {
+    els.terminal.innerHTML = '<div class="term-muted">Cleared.</div>';
+  });
+
+  els.fileEditorForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const relPath = els.editPath.value.trim();
+    if (!relPath) {
+      els.editorStatus.textContent = "Enter a filename first.";
+      return;
+    }
+    const res = await fetch("/api/write-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo: state.repo,
+        path: relPath,
+        content: els.editContent.value,
+      }),
+    });
+    const out = await res.json();
+    if (out.error) {
+      els.editorStatus.textContent = out.error;
+      return;
+    }
+    state.selectedWorkPath = relPath;
+    state.data = out.state;
+    renderHeaderAndSummary(out.state);
+    renderWorkingFiles(out.state);
+    els.editorStatus.textContent = `Saved ${relPath}. Click "mygit add" to stage it.`;
+  });
+
+  els.stageCurrentBtn.addEventListener("click", () => {
+    const relPath = els.editPath.value.trim();
+    if (!relPath) {
+      els.editorStatus.textContent = "Select or enter a filename to stage.";
+      return;
+    }
+    runCommand(`add ${JSON.stringify(relPath)}`);
+  });
+
+  loadState();
 })();
