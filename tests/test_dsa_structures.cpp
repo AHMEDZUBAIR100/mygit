@@ -150,6 +150,99 @@ void testFileTreeAndSymlinkCycleSafety() {
     ASSERT_TRUE(tree.findByName("nonexistent.xyz").empty());
 }
 
+void testEndToEndUndoAndTreeCli() {
+    mygit_test::TempDir temp("mygit_p5_e2e_");
+    std::string msg;
+    {
+        mygit::Repository repo(temp.path());
+        ASSERT_TRUE(repo.init(msg));
+        ASSERT_TRUE(repo.load(msg));
+
+        // Empty undo fails cleanly.
+        ASSERT_FALSE(repo.undoLastOperation(msg));
+
+        // 1. Add new file -> undo removes it from staging.
+        ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "staged v1\n", msg));
+        ASSERT_TRUE(repo.addFile("a.txt", msg));
+        ASSERT_TRUE(repo.getStagingArea().isStaged("a.txt"));
+        ASSERT_TRUE(repo.undoLastOperation(msg));
+        ASSERT_FALSE(repo.getStagingArea().isStaged("a.txt"));
+
+        // 2. Add, overwrite staged content, undo restores prior staged bytes.
+        ASSERT_TRUE(repo.addFile("a.txt", msg));
+        ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "staged v2\n", msg));
+        ASSERT_TRUE(repo.addFile("a.txt", msg));
+        ASSERT_TRUE(repo.undoLastOperation(msg));
+        std::string stagedBytes;
+        ASSERT_TRUE(mygit::FileManager::readFileBinary(
+            mygit::StagingArea::getStagedFilePath(repo.getMyGitDir(), "a.txt"), stagedBytes, msg));
+        ASSERT_EQ(stagedBytes, std::string("staged v1\n"));
+
+        // 3. Unstage -> undo puts it back in staging.
+        ASSERT_TRUE(repo.unstageFile("a.txt", msg));
+        ASSERT_FALSE(repo.getStagingArea().isStaged("a.txt"));
+        ASSERT_TRUE(repo.undoLastOperation(msg));
+        ASSERT_TRUE(repo.getStagingArea().isStaged("a.txt"));
+
+        // 4. Commit v1 (with a.txt and nested/extra.txt), then commit v2 (a.txt changed).
+        ASSERT_TRUE(mygit::FileManager::writeFileAtomic(
+            temp.path() / "nested/extra.txt", "extra v1\n", msg));
+        ASSERT_TRUE(repo.addFile("nested/extra.txt", msg));
+        int id1 = -1;
+        ASSERT_TRUE(repo.createCommit("Commit 1", id1, msg));
+
+        ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "a.txt", "working v2\n", msg));
+        ASSERT_TRUE(repo.addFile("a.txt", msg));
+        int id2 = -1;
+        ASSERT_TRUE(repo.createCommit("Commit 2", id2, msg));
+
+        // Remove nested/extra.txt from working dir, then force-restore commit 1001.
+        fs::remove_all(temp.path() / "nested");
+        ASSERT_TRUE(repo.restoreCommit(1001, true, msg));
+        std::string aContent;
+        ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "a.txt", aContent, msg));
+        ASSERT_EQ(aContent, std::string("staged v1\n"));
+        ASSERT_TRUE(fs::exists(temp.path() / "nested/extra.txt"));
+    }
+
+    // Simulated restart: undo stack must persist and revert restore #1001!
+    {
+        mygit::Repository reloaded(temp.path());
+        ASSERT_TRUE(reloaded.load(msg));
+        ASSERT_TRUE(reloaded.undoLastOperation(msg));
+
+        std::string aContent;
+        ASSERT_TRUE(mygit::FileManager::readFileBinary(temp.path() / "a.txt", aContent, msg));
+        ASSERT_EQ(aContent, std::string("working v2\n"));
+        ASSERT_FALSE(fs::exists(temp.path() / "nested/extra.txt"));
+
+        // CLI dispatch for tree & undo.
+        std::ostringstream out;
+        std::ostringstream err;
+        bool shouldExit = false;
+        ASSERT_EQ(mygit::CommandParser::executeCommand(
+                      reloaded, mygit::CommandParser::parseTokens({"tree"}), out, err, shouldExit),
+                  0);
+        ASSERT_TRUE(out.str().find("a.txt") != std::string::npos);
+
+        out.str("");
+        ASSERT_EQ(mygit::CommandParser::executeCommand(
+                      reloaded, mygit::CommandParser::parseTokens({"tree", "--find", "a.txt"}),
+                      out, err, shouldExit),
+                  0);
+        ASSERT_TRUE(out.str().find("a.txt") != std::string::npos);
+
+        ASSERT_EQ(mygit::CommandParser::executeCommand(
+                      reloaded, mygit::CommandParser::parseTokens({"tree", "--bad"}),
+                      out, err, shouldExit),
+                  1);
+        ASSERT_EQ(mygit::CommandParser::executeCommand(
+                      reloaded, mygit::CommandParser::parseTokens({"undo", "extra"}),
+                      out, err, shouldExit),
+                  1);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -157,6 +250,7 @@ int main() {
         testLinkedQueue();
         testUndoStackAndPersistence();
         testFileTreeAndSymlinkCycleSafety();
+        testEndToEndUndoAndTreeCli();
         std::cout << "[PASS] All Phase 5 DSA (LinkedQueue, UndoStack, FileTree) tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
