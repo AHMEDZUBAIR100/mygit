@@ -99,3 +99,69 @@ flowchart LR
 
 ---
 
+## 3. On-Disk Safety & Serialization
+
+- **Atomic Writes (`FileManager::writeFileAtomic`):** Writes to `<target>.tmp`, flushes and checks stream state, closes, then atomically renames over `<target>`.
+- **Path-Traversal Defense (`FileManager::normalizeRelativePath`):** Rejects empty paths, symlinks anywhere along the path, `.mygit` internals, and any path escaping `repoRoot` (verified by comparing `std::filesystem::path` components, not raw string prefixes).
+- **Escaped `KEY=VALUE` Format:** Escapes `\`, `\n`, and `\r` in commit messages, paths, and merge state so spaces, `=`, quotes, and multiline commit messages parse deterministically without whitespace tokenization bugs.
+
+---
+
+## 4. Complexity Analysis
+
+Let:
+- $C$ = total commits in `CommitList`
+- $V, E$ = reachable commits and parent edges in the DAG subgraph
+- $N$ = files + directories in the working directory
+- $m, n$ = line counts of two compared file versions
+- $F, S$ = number of tracked files and total snapshot bytes
+
+| Operation | Data Structure / Algorithm | Time Complexity | Space Complexity | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Append commit | `CommitList::append` (tail pointer) | $O(1)$ | $O(1)$ | Direct `tail_->next` insertion |
+| Find commit by ID | `CommitList::findById` | $O(C)$ | $O(1)$ | Sequential walk from `head_` |
+| Display all commits | `CommitList::displayAll` | $O(C)$ | $O(1)$ | Linear scan from `head_` |
+| Push / pop undo | `UndoStack::push` / `pop` | $O(1)$ | $O(1)$ node | File payload bytes stored in entry |
+| Enqueue / dequeue task | `LinkedQueue<T>::enqueue` / `dequeue` | $O(1)$ | $O(1)$ node | Uses `front_` and `rear_` pointers |
+| Build & search `FileTree` | N-ary tree + recursive DFS | $O(N \log d)$ build, $O(N)$ DFS | $O(N)$ | $d$ = max children per folder (sorting) |
+| Commit DAG DFS / BFS | `CommitGraph` over `CommitList` | $O((V + E) \cdot C)$ | $O(V)$ | Each parent ID resolution calls `CommitList::findById()` ($O(C)$) |
+| Common Ancestor (LCA) | Dual BFS on `CommitGraph` | $O((V + E) \cdot C)$ | $O(V)$ | Runs BFS from both tips and picks min `(dA + dB)` |
+| Cycle Detection | 3-color DFS on `CommitGraph` | $O((V + E) \cdot C)$ | $O(V)$ | Validates DAG acyclicity across all commits |
+| Text Diff (LCS) | Bottom-up Dynamic Programming | $O(m \cdot n)$ | $O(m \cdot n)$ | Linear fallback if $m \cdot n > 4 \times 10^6$ |
+| Full Snapshot Commit | Queue copy of parent + staged files | $O(F + S)$ | $O(S)$ on disk | Atomic `.tmp_<id>` rename |
+| Three-Way Merge | Per-file Base / Ours / Theirs compare | $O(F \cdot \text{fileSize} + (V+E)\cdot C)$ | $O(\text{largestFile})$ | Includes dual-BFS LCA + per-file byte comparison |
+
+> **Important Complexity Note:** Graph traversals (`CommitGraph`) take $O((V + E) \cdot C)$ rather than $O(V + E)$ because `CommitList` is required to be the sole commit store and every ID resolution traverses `CommitList` in $O(C)$ time. If faster lookups were ever needed for large histories, a non-owning hash map (`int -> CommitNode*`) could be rebuilt from `CommitList` at startup to reduce lookups to $O(1)$ average while still keeping `CommitList` as the primary owner.
+
+---
+
+## 5. Verification & Test Matrix (Mapped to Guide Section 11)
+
+| Requirement Area | Test Suite / Coverage |
+| :--- | :--- |
+| Initialize & duplicate `init` | [test_phase1.cpp](file:///home/ahmed-zubair/mygit/tests/test_phase1.cpp) (`testInitAndDuplicateInit`) |
+| Path safety (`../outside`, `.mygit`, symlinks) | [test_phase1.cpp](file:///home/ahmed-zubair/mygit/tests/test_phase1.cpp) (`testPathSafety`) & [test_repository.cpp](file:///home/ahmed-zubair/mygit/tests/test_repository.cpp) |
+| Custom `CommitList` ops & leak check | [test_commit_list.cpp](file:///home/ahmed-zubair/mygit/tests/test_commit_list.cpp) (`testCommitListOperations`, `testMoveAndScaleUnderAsan`) |
+| Restart persistence & deterministic reload | [test_commit_list.cpp](file:///home/ahmed-zubair/mygit/tests/test_commit_list.cpp), [test_repository.cpp](file:///home/ahmed-zubair/mygit/tests/test_repository.cpp), [test_branching.cpp](file:///home/ahmed-zubair/mygit/tests/test_branching.cpp) |
+| Staging add-time isolation & `unstage` | [test_repository.cpp](file:///home/ahmed-zubair/mygit/tests/test_repository.cpp) (`testStagingAddTimeSnapshotAndUnstage`) |
+| Empty staging & empty message rejection | [test_repository.cpp](file:///home/ahmed-zubair/mygit/tests/test_repository.cpp) (`testSequentialCommitsAndReloadPersistence`) |
+| `log`, `show`, and safe `restore` | [test_repository.cpp](file:///home/ahmed-zubair/mygit/tests/test_repository.cpp) (`testLogAndShow`, `testRestoreAndSafeguards`) |
+| `UndoStack`, `LinkedQueue`, `FileTree` DFS | [test_dsa_structures.cpp](file:///home/ahmed-zubair/mygit/tests/test_dsa_structures.cpp) |
+| Branching, safe `checkout`, DAG DFS/BFS/LCA | [test_branching.cpp](file:///home/ahmed-zubair/mygit/tests/test_branching.cpp) |
+| LCS Diff, clean/fast-forward/conflict merge | [test_diff_merge.cpp](file:///home/ahmed-zubair/mygit/tests/test_diff_merge.cpp) |
+| Corrupt metadata & edge-case hardening | [test_commit_list.cpp](file:///home/ahmed-zubair/mygit/tests/test_commit_list.cpp), [test_hardening.cpp](file:///home/ahmed-zubair/mygit/tests/test_hardening.cpp) |
+
+---
+
+## 6. University Viva Q&A Summary
+
+1. **Does the linked list persist data after the program exits?**  
+   No. The linked list (`CommitList`) exists only in RAM while the process runs. Permanent storage is handled by ordinary files and directories under `.mygit/` (`commits/*.txt`, `snapshots/*`, `branches/*.txt`, `HEAD.txt`, `config.txt`), and `Repository::load()` reconstructs the linked list deterministically on startup.
+2. **How can a singly linked list represent branching and merging?**  
+   Each `Commit` stores `firstParentId` and `secondParentId` (`-1` when unused), and branches are lightweight text files mapping `branch_name -> tip_commit_id`. `CommitList` owns all nodes linearly in RAM, while `CommitGraph` follows parent IDs via `CommitList::findById()` to treat history as a logical DAG.
+3. **Why copy full snapshots per commit instead of storing deltas?**  
+   Full snapshots make `restore`, `checkout`, and `diff` simple, isolated, and less error-prone for an educational project; the trade-off is higher disk usage compared to content-addressed deduplication.
+4. **How do you guarantee no memory leaks with raw pointers?**  
+   Every raw-pointer structure (`CommitList`, `UndoStack`, `LinkedQueue<T>`, `FileTree`) implements an explicit destructor (iterative for linear lists/stacks/queues so long chains cannot overflow the call stack), deletes copy constructors/assignment operators to forbid shallow copies, implements safe move semantics, and passes all 7 test suites under `-fsanitize=address,undefined`.
+5. **How does 3-way merge detect conflicts?**  
+   `CommitGraph::findCommonAncestor()` finds the nearest common ancestor (`Base`) of `Ours` and `Theirs`. For each path: if `Ours == Theirs`, both sides agree; if only one side differs from `Base`, take that side; if both sides differ from `Base` and from each other, emit conflict markers and pause merge in `.mygit/MERGE_HEAD.txt` until resolved.
