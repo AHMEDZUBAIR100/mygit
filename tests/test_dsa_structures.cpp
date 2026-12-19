@@ -115,12 +115,48 @@ void testUndoStackAndPersistence() {
     ASSERT_FALSE(emptyLoad.loadFromFile(undoFile, err));
 }
 
+void testFileTreeAndSymlinkCycleSafety() {
+    mygit_test::TempDir temp("mygit_p5_tree_");
+    std::string err;
+
+    ASSERT_TRUE(mygit::FileManager::createDirectory(temp.path() / ".mygit/commits", err));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / ".mygit/HEAD.txt", "main\n", err));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "README.md", "# Doc\n", err));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "src/main.cpp", "int main(){}\n", err));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "src/util/helper.cpp", "// h\n", err));
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "tests/main.cpp", "// t\n", err));
+
+    // Create a symlink cycle pointing back to the repo root to ensure FileTree skips symlinks.
+    std::error_code ec;
+    fs::create_directory_symlink(temp.path(), temp.path() / "src" / "loop_link", ec);
+
+    mygit::FileTree tree;
+    ASSERT_TRUE(tree.buildFromDirectory(temp.path(), err));
+    ASSERT_TRUE(tree.getRoot() != nullptr);
+    ASSERT_TRUE(tree.countNodes() >= static_cast<std::size_t>(8));
+
+    std::ostringstream oss;
+    tree.printTree(oss);
+    const std::string printed = oss.str();
+    ASSERT_TRUE(printed.find("src/") != std::string::npos);
+    ASSERT_TRUE(printed.find("helper.cpp") != std::string::npos);
+    ASSERT_TRUE(printed.find(".mygit") == std::string::npos);
+    ASSERT_TRUE(printed.find("loop_link") == std::string::npos);
+
+    const std::vector<std::string> hits = tree.findByName("main.cpp");
+    ASSERT_EQ(hits.size(), static_cast<std::size_t>(2));
+    ASSERT_TRUE(tree.findByRelPath("src/util/helper.cpp") != nullptr);
+    ASSERT_TRUE(tree.findByRelPath(".mygit/HEAD.txt") == nullptr);
+    ASSERT_TRUE(tree.findByName("nonexistent.xyz").empty());
+}
+
 }  // namespace
 
 int main() {
     try {
         testLinkedQueue();
         testUndoStackAndPersistence();
+        testFileTreeAndSymlinkCycleSafety();
         std::cout << "[PASS] All Phase 5 DSA (LinkedQueue, UndoStack, FileTree) tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
