@@ -176,3 +176,160 @@ def collect_repo_state(repo_path: Path) -> dict:
     return state
 
 
+class MyGitHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(WEB_DIR), **kwargs)
+
+    def send_json(self, payload: dict, status: int = 200) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json_body(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+
+        if parsed.path == "/api/state":
+            repo_arg = qs.get("repo", [str(self.server.default_repo)])[0]
+            repo_path = Path(repo_arg).expanduser()
+            self.send_json(collect_repo_state(repo_path))
+            return
+
+        if parsed.path == "/api/file":
+            repo_arg = qs.get("repo", [str(self.server.default_repo)])[0]
+            scope = qs.get("scope", ["mygit"])[0]
+            rel_path = qs.get("path", [""])[0]
+            repo_path = Path(repo_arg).expanduser().resolve()
+            base = (repo_path / ".mygit") if scope == "mygit" else repo_path
+            try:
+                target = safe_resolve(base, rel_path)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            data = read_text_safe(target)
+            data["path"] = rel_path
+            data["scope"] = scope
+            self.send_json(data)
+            return
+
+        if parsed.path == "/":
+            self.path = "/index.html"
+        super().do_GET()
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        try:
+            body = self.read_json_body()
+        except json.JSONDecodeError:
+            self.send_json({"error": "Invalid JSON"}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        if parsed.path == "/api/exec":
+            repo_arg = body.get("repo") or str(self.server.default_repo)
+            cmd_text = (body.get("command") or "").strip()
+            repo_path = Path(repo_arg).expanduser().resolve()
+            if not repo_path.is_dir():
+                self.send_json(
+                    {"error": f"Directory does not exist: {repo_path}"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                tokens = shlex.split(cmd_text)
+            except ValueError as exc:
+                self.send_json(
+                    {"error": f"Command parse error: {exc}"},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+
+            if tokens and tokens[0] == "mygit":
+                tokens = tokens[1:]
+            if not tokens:
+                self.send_json(
+                    {"error": "Enter a mygit command (e.g. status, log --bfs, help)."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+
+            ensure_binary()
+            proc = subprocess.run(
+                [str(MYGIT_BIN), *tokens],
+                cwd=str(repo_path),
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.send_json(
+                {
+                    "command": "mygit " + " ".join(tokens),
+                    "exitCode": proc.returncode,
+                    "stdout": proc.stdout,
+                    "stderr": proc.stderr,
+                    "state": collect_repo_state(repo_path),
+                }
+            )
+            return
+
+        if parsed.path == "/api/write-file":
+            repo_arg = body.get("repo") or str(self.server.default_repo)
+            rel_path = (body.get("path") or "").strip()
+            content = body.get("content", "")
+            repo_path = Path(repo_arg).expanduser().resolve()
+            if not rel_path or rel_path.startswith(".mygit") or "/.mygit/" in rel_path:
+                self.send_json(
+                    {"error": "Cannot write directly into .mygit/ metadata."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                target = safe_resolve(repo_path, rel_path)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+            self.send_json(
+                {
+                    "ok": True,
+                    "path": rel_path,
+                    "state": collect_repo_state(repo_path),
+                }
+            )
+            return
+
+        self.send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
+
+    def log_message(self, format: str, *args) -> None:
+        pass
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="MyGit local web UI server")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--repo", type=str, default=str(DEFAULT_REPO))
+    args = parser.parse_args()
+
+    ensure_binary()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), MyGitHandler)
+    server.default_repo = Path(args.repo).expanduser().resolve()
+    print(f"MyGit Web UI running at http://127.0.0.1:{args.port}")
+    print(f"Default repository: {server.default_repo}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+
+if __name__ == "__main__":
+    main()
