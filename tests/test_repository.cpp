@@ -317,6 +317,69 @@ void testRestoreAndSafeguards() {
     ASSERT_FALSE(repo.restoreCommit(9999, true, msg));
 }
 
+void testPhase4CliDispatch() {
+    mygit_test::TempDir temp("mygit_p4_cli_");
+    mygit::Repository repo(temp.path());
+    std::ostringstream out;
+    std::ostringstream err;
+    bool shouldExit = false;
+    std::string ioErr;
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"init"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "f.txt", "one\n", ioErr));
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "f.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit", "c1"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(mygit::FileManager::writeFileAtomic(temp.path() / "f.txt", "two\n", ioErr));
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"add", "f.txt"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"commit", "c2"}), out, err, shouldExit),
+              0);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("Commit #1002") != std::string::npos);
+
+    out.str("");
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"show", "1001"}), out, err, shouldExit),
+              0);
+    ASSERT_TRUE(out.str().find("f.txt") != std::string::npos);
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"show", "abc"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"show", "9999"}), out, err, shouldExit),
+              1);
+
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"restore", "1001"}), out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"restore", "1002"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"restore", "1002", "--force"}),
+                  out, err, shouldExit),
+              0);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"restore", "badid"}), out, err, shouldExit),
+              1);
+    ASSERT_EQ(mygit::CommandParser::executeCommand(
+                  repo, mygit::CommandParser::parseTokens({"log", "extra"}), out, err, shouldExit),
+              1);
+}
+
 }  // namespace
 
 int main() {
@@ -327,6 +390,7 @@ int main() {
         testPhase3CliCommands();
         testLogAndShow();
         testRestoreAndSafeguards();
+        testPhase4CliDispatch();
         std::cout << "[PASS] All Phase 3 & Phase 4 repository tests passed.\n";
         return 0;
     } catch (const std::exception& ex) {
