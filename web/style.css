@@ -437,3 +437,117 @@ body {
   word-break: break-word;
 }
 
+/* Storage Inspector */
+.explain-note {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.role-box {
+  padding: 10px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.code-viewer {
+  margin: 0;
+  padding: 14px;
+  min-height: 380px;
+  max-height: 540px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* DAG & Guide */
+.dag-view {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dag-node {
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+  display: grid;
+  grid-template-columns: 90px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  background: var(--bg);
+}
+
+.dag-node.is-head {
+  border-width: 2px;
+  background: var(--surface);
+}
+
+.dag-id {
+  font-family: var(--mono);
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.dag-msg {
+  font-weight: 600;
+}
+
+.dag-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.dag-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tag {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+}
+
+.tag-solid {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+
+.data-table th {
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--border);
+}
+
+.flow-list {
+  margin: 0;
+  padding: 14px 18px 14px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
