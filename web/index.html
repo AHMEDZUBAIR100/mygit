@@ -187,6 +187,101 @@
         </div>
       </section>
 
+      <!-- PANEL 3: COMMIT DAG & PROJECT GUIDE -->
+      <section
+        id="panel-explain"
+        role="tabpanel"
+        aria-labelledby="tab-explain"
+        class="panel"
+        hidden
+      >
+        <div class="card">
+          <div class="card-head">
+            <h2>Commit History DAG (Live from .mygit/commits/)</h2>
+            <span class="mono small">CommitList + CommitGraph (BFS / DFS / LCA)</span>
+          </div>
+          <div id="dag-view" class="dag-view"></div>
+        </div>
+
+        <div class="guide-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Custom Data Structures (Zero STL Shortcuts)</h2>
+              <span class="mono small">include/*.h</span>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Structure</th>
+                  <th>Backing Implementation</th>
+                  <th>Where Used</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono">CommitList</td>
+                  <td>Doubly linked list (<code>head</code>, <code>tail</code>)</td>
+                  <td>Stores commit metadata &amp; powers <code>log --all</code>, <code>show</code></td>
+                </tr>
+                <tr>
+                  <td class="mono">LinkedQueue&lt;T&gt;</td>
+                  <td>Templated FIFO linked queue</td>
+                  <td>Processes staged files in order during <code>commit</code></td>
+                </tr>
+                <tr>
+                  <td class="mono">UndoStack</td>
+                  <td>Singly linked LIFO stack persisted to <code>undo.txt</code></td>
+                  <td>Reverses the latest <code>add</code>, <code>unstage</code>, or <code>restore</code></td>
+                </tr>
+                <tr>
+                  <td class="mono">FileTree</td>
+                  <td>N-ary directory tree + recursive DFS</td>
+                  <td>Powers <code>tree</code> and <code>tree --find</code> (skips symlinks &amp; <code>.mygit</code>)</td>
+                </tr>
+                <tr>
+                  <td class="mono">CommitGraph</td>
+                  <td>Adjacency-list DAG (DFS, BFS, LCA, cycle check)</td>
+                  <td>Powers <code>log --dfs/--bfs</code> and 3-way <code>merge</code></td>
+                </tr>
+                <tr>
+                  <td class="mono">DiffEngine</td>
+                  <td>LCS Dynamic Programming table</td>
+                  <td>Computes line-by-line diffs in <code>diff &lt;id1&gt; &lt;id2&gt;</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>How Data Flows on Disk</h2>
+              <span class="mono small">Repository.cpp</span>
+            </div>
+            <ol class="flow-list">
+              <li>
+                <strong><code>mygit add &lt;file&gt;</code>:</strong> Validates the path,
+                immediately copies the file bytes into <code>.mygit/staging/</code>,
+                updates <code>staging_index.txt</code>, and pushes a reversible record onto
+                <code>undo.txt</code>.
+              </li>
+              <li>
+                <strong><code>mygit commit "&lt;msg&gt;"</code>:</strong> Loads staged paths
+                into a <code>LinkedQueue</code>, builds a complete snapshot folder under
+                <code>.mygit/snapshots/&lt;id&gt;/</code>, writes
+                <code>.mygit/commits/&lt;id&gt;.txt</code>, advances the active
+                <code>.mygit/branches/&lt;name&gt;.txt</code> pointer, and clears staging.
+              </li>
+              <li>
+                <strong><code>mygit merge &lt;branch&gt;</code>:</strong> Uses
+                <code>CommitGraph</code> BFS to find the Lowest Common Ancestor (LCA),
+                handles fast-forward or 3-way merge, writes conflict markers +
+                <code>MERGE_HEAD.txt</code> if both sides edited the same file, or records a
+                2-parent merge commit.
+              </li>
+            </ol>
+          </article>
+        </div>
+      </section>
     </main>
 
     <script src="/app.js"></script>
